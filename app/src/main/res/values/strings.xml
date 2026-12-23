@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Still</string>
+    <string name="nav_home">HOME</string>
+    <string name="nav_apps">APPS</string>
+    <string name="nav_focus">FOCUS</string>
+    <string name="nav_filter">FILTER</string>
+    <string name="default_launcher_prompt">Set Still as your default home screen</string>
+    <string name="notification_access_prompt">Use Do Not Disturb or per-app notification settings to silence distracting apps</string>
+    <string name="no_apps_found">No matching apps</string>
+    <string name="search_apps_hint">search apps…</string>
+    <string name="action_phone">PHONE</string>
+    <string name="action_camera">CAMERA</string>
+    <string name="action_search">SEARCH</string>
+    <string name="action_config">CONFIG</string>
+    <string name="widget_label_still">STILL</string>
+    <string name="widget_label_oneui">DEFAULT</string>
+    <string name="widget_switch_description">Quickly switch between Still and Default Home</string>
+</resources>

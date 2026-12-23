@@ -1,0 +1,6 @@
+{
+  "name": "Still",
+  "description": "Minimalist monochrome text-only phone launcher with custom grayscale filters, time-blocking focus modes, social app hiding, and notification blocking.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
