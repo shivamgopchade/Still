@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AppDailyTimerRepository
 import com.example.data.BreathOverlayManager
 import com.example.data.BreathReminderTracker
 import com.example.data.InstalledAppsRepository
@@ -185,6 +186,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
     private val appsRepo = InstalledAppsRepository(application)
     private val systemMono = SystemMonochromeController(application)
     private val breathOverlay = BreathOverlayManager(application)
+    private val dailyTimerRepo = AppDailyTimerRepository(application)
 
     private val rawAppsFlow = MutableStateFlow<List<RawInstalledApp>>(emptyList())
     private val isLoadingAppsFlow = MutableStateFlow(true)
@@ -203,19 +205,32 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
     private val breathDismissCountFlow = MutableStateFlow(0)
     private val showClockSecondsFlow = MutableStateFlow(false)
     private var hasLaunchedTargetApp = false
-    private val breathTracker: BreathReminderTracker = BreathReminderTracker(application) {
-        if (showBreathWaveOverlayFlow.value || breathOverlay.isShowingAny) {
-            true
-        } else {
-            val shownSystemOverlay = breathOverlay.showReminderPopup {
-                dismissBreathIsland()
+    private val breathTracker: BreathReminderTracker = BreathReminderTracker(
+        context = application,
+        onScreenOff = {
+            dailyTimerRepo.pauseSession()
+            breathOverlay.setTimerIslandTemporarilyHidden(true)
+        },
+        onScreenOn = {
+            if (dailyTimerRepo.activePackage != null) {
+                dailyTimerRepo.resumeSession()
+                breathOverlay.setTimerIslandTemporarilyHidden(false)
             }
-            if (!shownSystemOverlay) {
-                showBreathIslandFlow.value = true
+        },
+        onReminderTriggered = {
+            if (showBreathWaveOverlayFlow.value || breathOverlay.isShowingAny) {
+                true
+            } else {
+                val shownSystemOverlay = breathOverlay.showReminderPopup {
+                    dismissBreathIsland()
+                }
+                if (!shownSystemOverlay) {
+                    showBreathIslandFlow.value = true
+                }
+                shownSystemOverlay
             }
-            shownSystemOverlay
-        }
-    }
+        },
+    )
 
     private val _uiState = MutableStateFlow(StillUiState())
     val uiState: StateFlow<StillUiState> = _uiState.asStateFlow()
@@ -235,6 +250,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         breathTracker.unregister()
+        dailyTimerRepo.stopSession()
         breathOverlay.dismissAll()
     }
 
@@ -290,6 +306,10 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
             val current = _uiState.value.preferences.reminderTargetPackages
             val next = if (app.packageName in current) current - app.packageName else current + app.packageName
             prefsRepo.setReminderTargetPackages(next)
+            if (next.isEmpty() || dailyTimerRepo.activePackage !in next) {
+                dailyTimerRepo.stopSession()
+                breathOverlay.hideTimerIsland()
+            }
             // When returning to empty -> all active use; when selecting apps while on Home -> wait for launch
             breathTracker.setTargetActive(next.isEmpty())
         }
@@ -298,6 +318,8 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
     fun clearReminderTargetApps() {
         viewModelScope.launch {
             prefsRepo.setReminderTargetPackages(emptySet())
+            dailyTimerRepo.stopSession()
+            breathOverlay.hideTimerIsland()
             breathTracker.setTargetActive(true)
             postStatus("Reminder set for all active use")
         }
@@ -305,6 +327,8 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
 
     fun onReturnedToHome() {
         hasLaunchedTargetApp = false
+        dailyTimerRepo.stopSession()
+        breathOverlay.hideTimerIsland()
         val targets = _uiState.value.preferences.reminderTargetPackages
         if (targets.isNotEmpty()) {
             breathTracker.setTargetActive(false)
@@ -488,6 +512,15 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
                 // Clear expired emergency break
                 if (emergencyBreakEndsFlow.value in 1L..now) {
                     emergencyBreakEndsFlow.value = 0L
+                }
+
+                // Update top floating daily timer island for selected reminder apps
+                if (dailyTimerRepo.isSessionRunning) {
+                    val elapsedMillis = dailyTimerRepo.getCurrentElapsedMillis(now)
+                    breathOverlay.updateTimerIsland(AppDailyTimerRepository.formatDuration(elapsedMillis))
+                    if (tickCount % 10 == 0) {
+                        dailyTimerRepo.checkpoint(now)
+                    }
                 }
 
                 // Check configurable continuous active screen-on breath reminder
@@ -683,14 +716,21 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
             when {
                 targets.isEmpty() -> {
                     hasLaunchedTargetApp = false
+                    dailyTimerRepo.stopSession()
+                    breathOverlay.hideTimerIsland()
                     breathTracker.setTargetActive(true)
                 }
                 packageName in targets -> {
                     hasLaunchedTargetApp = true
+                    dailyTimerRepo.startSession(packageName)
+                    val formatted = AppDailyTimerRepository.formatDuration(dailyTimerRepo.getCurrentElapsedMillis())
+                    breathOverlay.showTimerIsland(formatted)
                     breathTracker.setTargetActive(true, resetOnEnable = true)
                 }
                 else -> {
                     hasLaunchedTargetApp = false
+                    dailyTimerRepo.stopSession()
+                    breathOverlay.hideTimerIsland()
                     breathTracker.setTargetActive(false)
                 }
             }

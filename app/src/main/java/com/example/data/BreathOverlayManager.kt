@@ -39,6 +39,9 @@ class BreathOverlayManager(private val context: Context) {
     private val windowManager = context.getSystemService(Context.WINDOW_SERVICE) as? WindowManager
     private var popupRootView: View? = null
     private var waveRootView: View? = null
+    private var timerRootView: View? = null
+    private var timerTextView: TextView? = null
+    private var timerTempHidden: Boolean = false
 
     val isShowingAny: Boolean
         get() = popupRootView != null || waveRootView != null
@@ -210,6 +213,7 @@ class BreathOverlayManager(private val context: Context) {
         return runCatching {
             wm.addView(root, params)
             popupRootView = root
+            syncTimerIslandVisibility()
             true
         }.getOrDefault(false)
     }
@@ -218,6 +222,7 @@ class BreathOverlayManager(private val context: Context) {
         val view = popupRootView ?: return
         popupRootView = null
         runCatching { windowManager?.removeViewImmediate(view) }
+        syncTimerIslandVisibility()
     }
 
     fun showWaveOverlay(durationSeconds: Int = 12, onComplete: () -> Unit): Boolean {
@@ -253,6 +258,7 @@ class BreathOverlayManager(private val context: Context) {
         return runCatching {
             wm.addView(waveView, params)
             waveRootView = waveView
+            syncTimerIslandVisibility()
             true
         }.getOrDefault(false)
     }
@@ -261,11 +267,130 @@ class BreathOverlayManager(private val context: Context) {
         val view = waveRootView ?: return
         waveRootView = null
         runCatching { windowManager?.removeViewImmediate(view) }
+        syncTimerIslandVisibility()
+    }
+
+    fun showTimerIsland(initialText: String): Boolean {
+        val wm = windowManager ?: return false
+        if (!canDrawOverlays()) return false
+
+        val existing = timerRootView
+        if (existing != null) {
+            timerTextView?.text = initialText
+            syncTimerIslandVisibility()
+            return true
+        }
+
+        val spaceMono = ResourcesCompat.getFont(context, R.font.space_mono) ?: Typeface.MONOSPACE
+
+        val pill = LinearLayout(context).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = dp(999f)
+                setColor(Color.parseColor("#E80D0D0D"))
+                setStroke(dpInt(1f), Color.parseColor("#55FFFFFF"))
+            }
+            setPadding(dpInt(12f), dpInt(5f), dpInt(12f), dpInt(5f))
+            elevation = dp(6f)
+        }
+
+        val dotView = View(context).apply {
+            background = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(Color.WHITE)
+            }
+        }
+        pill.addView(
+            dotView,
+            LinearLayout.LayoutParams(dpInt(5f), dpInt(5f)).apply {
+                marginEnd = dpInt(6f)
+            },
+        )
+
+        val timeText = TextView(context).apply {
+            text = initialText
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            typeface = Typeface.create(spaceMono, Typeface.BOLD)
+            fontFeatureSettings = "tnum"
+            includeFontPadding = false
+            gravity = Gravity.CENTER
+        }
+        pill.addView(timeText)
+
+        if (timerTempHidden || popupRootView != null || waveRootView != null) {
+            pill.visibility = View.GONE
+        }
+
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        } else {
+            @Suppress("DEPRECATION")
+            WindowManager.LayoutParams.TYPE_PHONE
+        }
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            type,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            y = getStatusBarHeight() + dpInt(6f)
+        }
+
+        return runCatching {
+            wm.addView(pill, params)
+            timerRootView = pill
+            timerTextView = timeText
+            true
+        }.getOrDefault(false)
+    }
+
+    fun updateTimerIsland(text: String) {
+        val textView = timerTextView ?: return
+        if (textView.text?.toString() != text) {
+            textView.text = text
+        }
+    }
+
+    fun hideTimerIsland() {
+        val view = timerRootView ?: run {
+            timerTempHidden = false
+            return
+        }
+        timerRootView = null
+        timerTextView = null
+        timerTempHidden = false
+        runCatching { windowManager?.removeViewImmediate(view) }
+    }
+
+    fun setTimerIslandTemporarilyHidden(hidden: Boolean) {
+        timerTempHidden = hidden
+        syncTimerIslandVisibility()
+    }
+
+    private fun syncTimerIslandVisibility() {
+        val view = timerRootView ?: return
+        val shouldShow = !timerTempHidden && popupRootView == null && waveRootView == null
+        view.visibility = if (shouldShow) View.VISIBLE else View.GONE
+    }
+
+    private fun getStatusBarHeight(): Int {
+        val resId = context.resources.getIdentifier("status_bar_height", "dimen", "android")
+        return if (resId > 0) context.resources.getDimensionPixelSize(resId) else dpInt(24f)
     }
 
     fun dismissAll() {
         dismissPopup()
         dismissWave()
+        hideTimerIsland()
     }
 
     private fun dp(value: Float): Float =

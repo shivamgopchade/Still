@@ -24,6 +24,8 @@ import com.example.R
  */
 class BreathReminderTracker(
     private val context: Context,
+    private val onScreenOff: (() -> Unit)? = null,
+    private val onScreenOn: (() -> Unit)? = null,
     private val onReminderTriggered: () -> Boolean,
 ) {
     companion object {
@@ -47,16 +49,18 @@ class BreathReminderTracker(
                 Intent.ACTION_SCREEN_OFF -> {
                     isScreenInteractive = false
                     lastScreenOffMillis = now
+                    onScreenOff?.invoke()
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     if (!isScreenInteractive) {
                         val offDuration = now - lastScreenOffMillis
                         if (lastScreenOffMillis > 0L && offDuration >= SCREEN_OFF_RESET_MILLIS) {
-                            // User stepped away — reset the 10-minute active streak
+                            // User stepped away — reset the active streak
                             activeStartMillis = now
                             lastReminderAtMillis = 0L
                         }
                         isScreenInteractive = true
+                        onScreenOn?.invoke()
                     }
                 }
             }
