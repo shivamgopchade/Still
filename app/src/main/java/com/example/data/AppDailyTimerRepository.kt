@@ -89,6 +89,29 @@ class AppDailyTimerRepository(context: Context) {
         }
     }
 
+    fun getTodayUsageMap(nowMillis: Long = System.currentTimeMillis()): Map<String, Long> {
+        val today = dayKeyFor(nowMillis)
+        ensureDayFresh(today)
+        val prefix = "t_${today}_"
+        val result = linkedMapOf<String, Long>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(prefix) && value is Long && value > 0L) {
+                val pkg = key.removePrefix(prefix)
+                if (pkg.isNotEmpty()) {
+                    result[pkg] = value
+                }
+            }
+        }
+        val activePkg = activePackage
+        if (activePkg != null) {
+            val live = getCurrentElapsedMillis(nowMillis)
+            if (live > 0L) {
+                result[activePkg] = live
+            }
+        }
+        return result
+    }
+
     private fun commitElapsed(packageName: String, nowMillis: Long) {
         val today = dayKeyFor(nowMillis)
         if (today != trackedDayKey) {
@@ -133,6 +156,19 @@ class AppDailyTimerRepository(context: Context) {
                 "${hours}h %02dm".format(minutes)
             } else {
                 "%02d:%02d".format(minutes, seconds)
+            }
+        }
+
+        fun formatCompactDuration(millis: Long): String {
+            val totalSeconds = (millis.coerceAtLeast(0L)) / 1000L
+            val hours = totalSeconds / 3600L
+            val minutes = (totalSeconds % 3600L) / 60L
+            return when {
+                hours > 0L && minutes > 0L -> "${hours}h ${minutes}m"
+                hours > 0L -> "${hours}h"
+                minutes > 0L -> "${minutes}m"
+                totalSeconds > 0L -> "${totalSeconds}s"
+                else -> "0m"
             }
         }
     }

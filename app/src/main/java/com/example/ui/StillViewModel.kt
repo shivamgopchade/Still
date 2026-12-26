@@ -44,6 +44,13 @@ data class MindfulLaunchRequest(
 )
 
 @Immutable
+data class AppUsageStat(
+    val packageName: String,
+    val label: String,
+    val millis: Long,
+)
+
+@Immutable
 data class StillUiState(
     val preferences: LauncherPreferences = LauncherPreferences(),
     val allApps: List<InstalledApp> = emptyList(),
@@ -68,7 +75,26 @@ data class StillUiState(
     val breathDismissCount: Int = 0,
     val canDrawOverlays: Boolean = false,
     val showClockSeconds: Boolean = false,
+    val dailyAppUsage: Map<String, Long> = emptyMap(),
 ) {
+    val totalDailyUsageMillis: Long
+        get() = dailyAppUsage.values.sum()
+
+    val dailyUsageStats: List<AppUsageStat>
+        get() {
+            if (dailyAppUsage.isEmpty()) return emptyList()
+            val labelsByPkg = allApps.associate { it.packageName to it.displayLabel }
+            return dailyAppUsage.entries
+                .filter { it.value > 0L }
+                .map { (pkg, millis) ->
+                    AppUsageStat(
+                        packageName = pkg,
+                        label = labelsByPkg[pkg] ?: pkg.substringAfterLast('.'),
+                        millis = millis,
+                    )
+                }
+                .sortedByDescending { it.millis }
+        }
     val isEmergencyBreakActive: Boolean
         get() = emergencyBreakEndsAtMillis > nowMillis
 
@@ -204,6 +230,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
     private val showBreathWaveOverlayFlow = MutableStateFlow(false)
     private val breathDismissCountFlow = MutableStateFlow(0)
     private val showClockSecondsFlow = MutableStateFlow(false)
+    private val dailyUsageFlow = MutableStateFlow<Map<String, Long>>(emptyMap())
     private var hasLaunchedTargetApp = false
     private val breathTracker: BreathReminderTracker = BreathReminderTracker(
         context = application,
@@ -237,6 +264,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
 
     init {
         breathTracker.register()
+        dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
         viewModelScope.launch {
             prefsRepo.breathDismissCountFlow.collect { count ->
                 breathDismissCountFlow.value = count
@@ -309,6 +337,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
             if (next.isEmpty() || dailyTimerRepo.activePackage !in next) {
                 dailyTimerRepo.stopSession()
                 breathOverlay.hideTimerIsland()
+                dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
             }
             // When returning to empty -> all active use; when selecting apps while on Home -> wait for launch
             breathTracker.setTargetActive(next.isEmpty())
@@ -320,6 +349,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
             prefsRepo.setReminderTargetPackages(emptySet())
             dailyTimerRepo.stopSession()
             breathOverlay.hideTimerIsland()
+            dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
             breathTracker.setTargetActive(true)
             postStatus("Reminder set for all active use")
         }
@@ -329,6 +359,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
         hasLaunchedTargetApp = false
         dailyTimerRepo.stopSession()
         breathOverlay.hideTimerIsland()
+        dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
         val targets = _uiState.value.preferences.reminderTargetPackages
         if (targets.isNotEmpty()) {
             breathTracker.setTargetActive(false)
@@ -374,6 +405,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
         hasSysGrayPermFlow.value = systemMono.hasWriteSecureSettings()
         isSysGrayOnFlow.value = systemMono.isSystemGrayscaleEnabled()
         canDrawOverlaysFlow.value = breathOverlay.canDrawOverlays()
+        dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
         StillSwitchWidgetProvider.updateAllWidgets(getApplication())
     }
 
@@ -420,8 +452,8 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
             AuxBundle(notifGranted, breakEnds, mindful, loading, statusMsg)
         }
 
-        val sysMonoFlow = combine(hasSysGrayPermFlow, isSysGrayOnFlow) { hasPerm, isOn ->
-            hasPerm to isOn
+        val sysMonoFlow = combine(hasSysGrayPermFlow, isSysGrayOnFlow, dailyUsageFlow) { hasPerm, isOn, usage ->
+            Triple(hasPerm, isOn, usage)
         }
 
         val togglesFlow = combine(
@@ -483,6 +515,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
                     breathDismissCount = toggles.breathDismissCount,
                     canDrawOverlays = toggles.canDrawOverlays,
                     showClockSeconds = toggles.showClockSeconds,
+                    dailyAppUsage = sys.third,
                 )
             }.collect { newState ->
                 _uiState.value = newState
@@ -520,6 +553,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
                     breathOverlay.updateTimerIsland(AppDailyTimerRepository.formatDuration(elapsedMillis))
                     if (tickCount % 10 == 0) {
                         dailyTimerRepo.checkpoint(now)
+                        dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap(now)
                     }
                 }
 
@@ -718,6 +752,7 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
                     hasLaunchedTargetApp = false
                     dailyTimerRepo.stopSession()
                     breathOverlay.hideTimerIsland()
+                    dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
                     breathTracker.setTargetActive(true)
                 }
                 packageName in targets -> {
@@ -725,12 +760,14 @@ class StillViewModel(application: Application) : AndroidViewModel(application) {
                     dailyTimerRepo.startSession(packageName)
                     val formatted = AppDailyTimerRepository.formatDuration(dailyTimerRepo.getCurrentElapsedMillis())
                     breathOverlay.showTimerIsland(formatted)
+                    dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
                     breathTracker.setTargetActive(true, resetOnEnable = true)
                 }
                 else -> {
                     hasLaunchedTargetApp = false
                     dailyTimerRepo.stopSession()
                     breathOverlay.hideTimerIsland()
+                    dailyUsageFlow.value = dailyTimerRepo.getTodayUsageMap()
                     breathTracker.setTargetActive(false)
                 }
             }
